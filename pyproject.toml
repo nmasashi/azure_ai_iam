@@ -1,0 +1,22 @@
+[project]
+name = "azure-ai-iam"
+version = "0.1.0"
+description = "AI Foundry evaluator の最小権限を実測で洗い出すための検証スクリプト"
+authors = [
+    {name = "nmasashi", email = "masasa920@gmail.com"}
+]
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "azure-identity (>=1.25.3,<2.0.0)",
+    "python-dotenv (>=1.2.2,<2.0.0)",
+    "azure-ai-projects (>=2.4.0,<3.0.0)",
+    "openai (>=1.0.0,<3.0.0)"
+]
+
+[tool.poetry]
+package-mode = false
+
+[build-system]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"

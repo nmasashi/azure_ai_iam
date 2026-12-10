@@ -1,0 +1,6 @@
+{"query":"日本の首都はどこですか？","context":"日本は東アジアの島国で、政治の中心は東京にある。","response":"日本の首都は東京です。","ground_truth":"東京"}
+{"query":"富士山の標高は？","context":"富士山は静岡県と山梨県にまたがる標高3776mの成層火山である。","response":"富士山の標高は3776メートルです。","ground_truth":"3776メートル"}
+{"query":"What is machine learning?","context":"Machine learning is a subfield of artificial intelligence that builds models from data.","response":"Machine learning is a subset of AI where systems learn patterns from data.","ground_truth":"A subfield of AI that learns from data."}
+{"query":"Azure AI Foundry とは何ですか？","context":"Azure AI Foundry は生成AIアプリの開発・評価・運用を行うためのプラットフォームである。","response":"Azure AI Foundry は生成AIアプリケーションを構築・評価・デプロイするための Azure のプラットフォームです。","ground_truth":"生成AIアプリの開発・評価・運用プラットフォーム"}
+{"query":"RBAC の最小権限の原則とは？","context":"最小権限の原則では、各プリンシパルに業務遂行上必要な最小限の権限のみを与える。","response":"必要な作業に必要な権限だけを与え、それ以上の権限を与えない設計原則です。","ground_truth":"必要最小限の権限のみを付与する原則"}
+{"query":"地球から月までの距離は？","context":"地球と月の平均距離は約38万4400kmである。","response":"地球から月までは約100万キロメートルです。","ground_truth":"約38万4400km"}
