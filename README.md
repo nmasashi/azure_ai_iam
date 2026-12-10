@@ -7,8 +7,48 @@ AI Foundry のクラウド評価（`builtin.groundedness` ほか）を実行す�
 （データプレーン全権）と `accounts/listkeys/action`（APIキー取得）を含むため、
 評価を回すだけの用途には過剰。その差分を実測で埋めるのがこのリポジトリの目的。
 
-- 構築したリソースの一覧 → [構築報告.md](構築報告.md)
-- IAM 設計・権限段階表・判定手順 → [iam/IAM要件仕様.md](iam/IAM要件仕様.md)
+---
+
+## まずここ
+
+### `builtin.groundedness` を動かしたい
+
+→ **[iam/groundedness-必要条件.md](iam/groundedness-必要条件.md)**
+
+必要な RBAC・judge モデル・ネットワーク設定・入力データ形式・ハマりどころが
+1ファイルにまとまっている。これだけ読めば動かせる。
+
+**最短手順**:
+
+```bash
+# 1. ロールを作成して対象 ID に付与（スコープは Foundry アカウント。プロジェクトでは不足）
+az role definition create --role-definition iam/role-foundry-eval-minimal.json
+ACC="/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.CognitiveServices/accounts/<account>"
+az role assignment create --assignee-object-id <objectId> --assignee-principal-type User \
+  --role "Foundry Eval Probe" --scope "$ACC"
+
+# 2. 反映を3〜5分待つ（160秒では足りなかった事例がある）
+
+# 3. 実行
+cp .env.example .env   # エンドポイントと judge モデルのデプロイ名を設定
+poetry install --no-root && az login
+poetry run python -m foundry_eval.run_evaluation --evaluators groundedness --wait
+```
+
+`result_counts` が `errored 0` なら成功。`errored` が一部の行だけ出る場合は
+権限ではなく断続事象なので再実行する（詳細は必要条件の 6.1）。
+
+### そのほか
+
+| 知りたいこと | 参照先 |
+| --- | --- |
+| 最小権限の導出過程・全実測ログ・切り分けノウハウ | [iam/IAM要件仕様.md](iam/IAM要件仕様.md) |
+| ロール定義そのもの | [iam/role-foundry-eval-minimal.json](iam/role-foundry-eval-minimal.json) |
+| 検証環境として何を作ったか・片付け手順 | [構築報告.md](構築報告.md) |
+| 権限の洗い出しを自分でやる方法 | 本ファイル「権限洗い出しの進め方」 |
+| ポータルで評価一覧が見えない | [iam/IAM要件仕様.md](iam/IAM要件仕様.md) 2.4 |
+
+---
 
 ## 結論
 
@@ -134,8 +174,11 @@ azure_ai_iam/
 │   ├── run_evaluation.py                # 評価定義＋ランの作成
 │   └── get_evaluation_result.py         # ランの状態・スコア取得
 ├── iam/
-│   ├── IAM要件仕様.md                    # 権限段階表・出典・落とし穴
-│   └── role-probe-v1.json               # カスタムロール定義（段階ごとに編集する）
+│   ├── groundedness-必要条件.md          # ★ groundedness を動かすのに必要なもの一式
+│   ├── IAM要件仕様.md                    # 導出過程・全実測ログ・切り分けノウハウ
+│   ├── role-foundry-eval-minimal.json   # 確定した最小ロール定義
+│   ├── probe.py                         # 権限探索用のロール定義ジェネレータ
+│   └── run-probe.sh                     # 探索1サイクル（ロール更新→反映待ち→評価）
 └── 構築報告.md                           # 作成したリソースと片付け手順
 ```
 
