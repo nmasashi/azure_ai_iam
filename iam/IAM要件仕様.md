@@ -60,10 +60,13 @@ NLP 系だけで足りるなら、`MachineLearningServices/workspaces/evaluation
 
 ### 1.4 検証結果
 
-| evaluator | 結果 | スコア |
-| --- | --- | --- |
-| `builtin.groundedness` | ✅ completed | 6件中5件 passed、1件 failed |
-| `builtin.f1_score` | ✅ completed | 6件すべて failed（しきい値未満。権限とは無関係） |
+アカウントスコープに割り当てた状態で、データの渡し方2通り × evaluator 2種を確認しました。
+
+| evaluator | データ指定 | 結果 | スコア内訳 |
+| --- | --- | --- | --- |
+| `builtin.groundedness` | インライン（`file_content`） | ✅ completed | errored 0 / passed 5 / failed 1 |
+| `builtin.groundedness` | データセット登録（`file_id`） | ✅ completed | errored 0 / passed 5 / failed 1 |
+| `builtin.f1_score` | インライン | ✅ completed | errored 0 / failed 6（しきい値未満。権限とは無関係） |
 
 `groundedness` のスコア内訳:
 
@@ -79,6 +82,9 @@ NLP 系だけで足りるなら、`MachineLearningServices/workspaces/evaluation
 6件目は `context`「約38万4400km」に対し `response`「約100万キロメートル」という
 **意図的に仕込んだ誤答**です。これだけが低スコアになり理由文も返っているため、
 評価が実際に計算されていることが確認できます。
+
+`errored: 0` であることが重要です。`errored` が出る場合は judge モデル推論の認可に
+失敗しており、スコープの誤りを示します（3.1 参照）。
 
 ---
 
@@ -128,13 +134,17 @@ RBAC の迂回経路を塞げるという意味で重要です（全実験で除
 
 ## 3. その他の確定事項
 
-1. **アカウントスコープで十分。** サブスクリプションや RG スコープへの付与は不要
+1. **アカウントスコープが必要。プロジェクトスコープでは不足。**
+   judge モデルを呼ぶ evaluator はプロジェクトスコープの割当では認可されません（3.1 参照）
 2. **`disableLocalAuth=true` でも動く。** API キー認証を無効にしたまま評価が完走する
 3. **マネージド ID への権限付与は不要。** プロジェクト MI・アカウント MI にロール割当ゼロで動く
    （継続評価ルールを使う場合は公式ドキュメントどおり別途必要）
 4. **ストレージアカウントは不要。** BYO ストレージは任意（[../構築報告.md](../構築報告.md) 3章）
-5. **`deployments/read`（dataAction）は不要。** judge モデルの解決には使われない
-6. **以下はすべて不要**（引き算探索で確定）
+5. **データセット登録方式でも追加権限は不要。** `datasets.upload_file` による登録
+   （`file_id` 方式）は `AIServices/assets/*` で足り、Blob のデータプレーン権限や
+   ストレージ接続は要りません。インライン（`file_content`）方式と必要権限は同じです
+6. **`deployments/read`（dataAction）は不要。** judge モデルの解決には使われない
+7. **以下はすべて不要**（引き算探索で確定）
 
    ```text
    agents / agent_sessions / agentInsights / agentInsightMonitors / rl_environments
@@ -144,7 +154,49 @@ RBAC の迂回経路を塞げるという意味で重要です（全実験で除
    endpoints / applications / deployments
    ```
 
----
+### 3.1 スコープはアカウントでなければならない（実測）
+
+プロジェクトスコープに付け替えて検証した結果:
+
+| 実行 | 結果 |
+| --- | --- |
+| 付け替え直後（約4分後）の `groundedness` | ✅ 6件すべて採点された |
+| `f1_score`（推論なし） | ✅ completed |
+| さらに後の `groundedness` | ⚠️ completed だが **6件中4件が `errored`** |
+
+`errored` の中身は judge モデル推論の認可失敗でした。
+
+```text
+Error during evaluation with GroundednessEvaluator:
+OpenAI API hits AuthenticationError: Error code: 401 - PermissionDenied
+```
+
+**RBAC の階層で説明がつきます。** モデルデプロイのリソース ID は
+
+```text
+.../accounts/aifoundry-evaliam-2026/deployments/gpt-4.1-mini
+```
+
+で、プロジェクト
+
+```text
+.../accounts/aifoundry-evaliam-2026/projects/eval-iam-probe
+```
+
+の**子ではなく兄弟**です。プロジェクトスコープの割当はデプロイに到達しません。
+
+付け替え直後の実行が成功したのは、**アカウントスコープの認可がまだキャッシュされていた**ためと
+考えられます。時間が経つにつれ 401 が増えました。
+
+この挙動は公式ドキュメントの記述と一致します。
+
+> If an evaluation invokes a model deployment, assign **Foundry User** at the Foundry account scope.
+> **A project-only role assignment doesn't authorize model inference.**
+> — [Set up permissions for Foundry evaluation workflows](https://learn.microsoft.com/azure/foundry/observability/how-to/evaluation-permissions)
+
+**注意点**: 権限を狭めた直後の成功は信用できません。認可キャッシュが切れた後に
+壊れるため、**時間を空けて複数回実行**して確認する必要があります。
+推論を伴わない evaluator（`f1_score` 等）だけならプロジェクトスコープでも動きます。
 
 ## 4. 切り分けのノウハウ
 
@@ -178,14 +230,41 @@ python3 iam/probe.py groups                                  # 候補グルー�
 iam/run-probe.sh f1_score tasks notifications responses usage # 除外して1サイクル実行
 ```
 
-### 4.3 ロール反映の待ち時間は3分以上とる
+### 4.3 権限変更の前後は結果を信用しない
 
-ロール定義を更新した直後は **160秒待っても反映が間に合わないことがあります**。
-実際、同じロールで1本目が `failed`、約40秒後の2本目が `completed` になり、
-さらに後で再実行すると1本目の evaluator も `completed` になりました。
+**権限を広げた直後**: ロール定義を更新しても反映に時間がかかります。160秒待っても
+間に合わなかった事例があり、同じロールで1本目が `failed`、約40秒後の2本目が
+`completed`、さらに後の再実行で1本目の evaluator も `completed` になりました。
 
-**反映待ちが不足した失敗を「権限不足」と記録すると探索結果が汚れます。**
-疑わしい失敗は、ロールを変えずに再実行して再現性を確認してください。
+**権限を狭めた直後**: 逆に、認可がキャッシュされているため**失敗すべき実行が成功します**。
+プロジェクトスコープへ付け替えた直後の `groundedness` は6件すべて採点されましたが、
+時間が経つと judge モデル推論が 401 で落ち始めました（3.1 参照）。
+
+対策:
+
+- 権限変更後は **3〜5分待つ**
+- 判定は**時間を空けて複数回**実行して再現性を確認する
+- 疑わしい結果はロールを変えずに再実行する
+
+**反映待ち不足やキャッシュによる結果を実測値として記録すると、探索結果が汚れます。**
+
+### 4.3.1 評価を連続実行すると2本目が落ちることがある
+
+評価ランを間を置かずに2本投げると、**片方が `UnauthorizedUserAction` で失敗する**現象が
+3回発生しました。いずれも単独で実行し直すと `completed` になります。
+
+```text
+{"code": "UnauthorizedUserAction", "message": "The action cannnot be finished with reason PermissionDenied"}
+```
+
+公式ドキュメントには評価ラン作成のレート制限（テナント・サブスクリプション・プロジェクト単位）が
+記載されており、それが権限エラーの見た目で返っている可能性があります。
+ただしレート制限時は `retry-after` ヘッダが返るとされているため、断定はできません。
+
+> Evaluation run creations are rate-limited at the tenant, subscription, and project levels.
+> — [Rate limits, region support, and enterprise features for evaluation](https://learn.microsoft.com/azure/foundry/concepts/evaluation-regions-limits-virtual-network)
+
+**権限調査では評価を1本ずつ、間隔を空けて実行してください。** この現象で3回誤判定しかけました。
 
 ### 4.4 ネットワーク制限は権限不足と区別できない
 
@@ -238,15 +317,19 @@ Foundry アカウントを `publicNetworkAccess=Disabled` または Selected Net
 
 | 項目 | 内容 | 優先度 |
 | --- | --- | --- |
-| プロジェクトスコープ | アカウントスコープではなくプロジェクトスコープで足りるか。公式は「モデル推論はプロジェクトスコープでは認可されない」とするが未実測 | 中 |
-| 制御プレーン Actions の削減 | `accounts/read` `projects/read` `subscriptions/read` `resourceGroups/read` が評価実行に本当に必要か（ポータル表示には必要） | 低 |
+| 制御プレーン Actions の削減 | `accounts/read` `projects/read` `subscriptions/read` `resourceGroups/read` が評価実行自体に必要か（ポータル表示には必要） | 低 |
 | `evaluations/*` の細分化 | `delete` が不要なら `read` + `write` に絞れる | 低 |
 | `assets/*` の細分化 | `read` + `write` で足りるか（`delete` の要否） | 低 |
-| 安全性系 evaluator | `simulations/*` の必要性。East US 2 環境が必要 | 中 |
-| データセット登録方式 | 本検証はインライン（`file_content`）のみ。`datasets.upload_file` 経由だと `assets/*` の要求が変わる可能性 | 中 |
+| 安全性系 evaluator | `Azure AI Safety Evaluator` が持つ `simulations/*` の必要性。East US 2 環境が必要 | 中 |
 | ビルトインロール併用の実測 | `Foundry User` + `Azure AI Safety Evaluator` の組み合わせは論理的に導いただけで未実測 | 中 |
+| 連続実行時の失敗の正体 | レート制限か別要因か。`retry-after` ヘッダの有無を確認すれば切り分けられる | 低 |
 
----
+### 検証済みで追加権限が不要だったもの
+
+- データセット登録方式（`datasets.upload_file` / `file_id`）— `assets/*` で足りる
+- インライン方式（`file_content`）
+- `disableLocalAuth=true` 環境での動作
+- マネージド ID へのロール割当なしでの動作
 
 ## 7. 片付け
 
