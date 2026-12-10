@@ -110,37 +110,47 @@ LLM-judge 系 evaluator は動きません。** `MachineLearningServices` の ac
 評価が動いていた理由は、実行 ID が `Owner` と `Foundry User` の**両方**を持っていたことでした。
 同じ ID が `Owner` のみの `ai-subscription` では、評価の作成すら 403 で失敗します。
 
-### 2.2 ビルトインロールだけで済ませる場合
+### 2.2 ビルトインロールだけで済ませる場合（推奨しない）
 
-カスタムロールを作りたくない場合は、以下の2つを併せて付与します。
+カスタムロールを作りたくない場合、以下の2つを併せて付与する構成が考えられます。
 
 | ロール | 供給するもの |
 | --- | --- |
 | `Foundry User` | `dataActions: Microsoft.CognitiveServices/*`（評価のデータプレーンと judge 推論） |
 | `Azure AI Safety Evaluator` | `MachineLearningServices/workspaces/evaluations/*` と `simulations/*` |
 
-**実測状況**: この組み合わせで `groundedness` を実行すると、ラン自体は `completed` に
-なるものの judge モデル推論が断続的に失敗する状態が続きました。
+**実測結果: この構成ではクリーンな完走を再現できませんでした。**
 
-| 実行 | 経過時間 | 結果 |
-| --- | --- | --- |
-| 1回目 | 割当から約5分 | errored 4 / passed 1 / failed 1 |
-| 2回目 | 約10分 | errored 3 / passed 2 / failed 1 |
+| 構成 | 実行 | 経過 | 結果 |
+| --- | --- | --- | --- |
+| ビルトイン併用 | 1回目 | 割当から約5分 | errored 4 / passed 1 / failed 1 |
+| ビルトイン併用 | 2回目 | 約10分 | errored 3 / passed 2 / failed 1 |
+| ビルトイン併用 | 3回目 | 約30分 | errored 2 / passed 4 / failed 0 |
+| ビルトイン併用 | 4回目 | 約35分 | errored 2 / passed 3 / failed 1 |
+| **カスタムロール（対照実験）** | — | 同じ時間帯 | ✅ **errored 0 / passed 5 / failed 1** |
 
-エラーの実体は推論の認可失敗です。
+`errored` の実体は judge モデル推論の認可失敗です。
 
 ```text
 Error during evaluation with GroundednessEvaluator:
 (UserError) OpenAI API hits AuthenticationError: Principal does not have access...
 ```
 
-同じ6件のうち一部だけが失敗し、回数を重ねるごとに成功数が増えているため、
-**ロール割当の伝播途中**と見ています（Azure のロール割当は稀に30分程度かかるとされます）。
-権限内容としては `Foundry User` の `Microsoft.CognitiveServices/*` が推論 action を
-包含しているため、不足しているとは考えにくい状況です。
+**原因は未特定です。** 当初はロール割当の伝播を疑いましたが、
 
-追加検証の結果は 6章に記載します。**本番適用時は、割当直後の失敗を権限不足と
-判断せず、時間を置いて再確認してください。**
+- 35分経過しても `errored` が 2 で停滞し 0 に収束しなかった
+- **同じ時間帯にカスタムロールへ戻すと `errored` 0 で完走した**（対照実験）
+
+ことから、時間経過やスループットの影響ではなく構成差に起因すると判断しました。
+
+権限の包含関係では説明がつきません。`Foundry User` の
+`dataActions: Microsoft.CognitiveServices/*` は
+`OpenAI/deployments/chat/completions/action` を包含しており、
+ビルトイン併用はカスタムロールの**上位集合**です。
+
+唯一の構造的な違いは、カスタムロールが推論 action を**明示列挙**している一方、
+`Foundry User` は**ワイルドカードで包含している**という点です。これが関係するかは
+未検証です。再検証する場合は、十分に時間を置いてから（数時間後に）試してください。
 
 ### 2.3 どちらを選ぶか
 
@@ -150,10 +160,14 @@ Error during evaluation with GroundednessEvaluator:
 | API キー取得（`listkeys`） | 含まない | **含む（RBAC 迂回が可能）** |
 | 評価に無関係な権限 | なし | `Microsoft.Resources/deployments/*`、`Microsoft.Support/*` |
 | 運用の手間 | ロール定義の管理が必要 | 付与するだけ |
-| 実測での安定性 | ✅ errored 0 で再現 | ⚠️ 伝播待ちの影響が残る |
+| **実測での動作** | ✅ **errored 0 を再現** | ❌ **errored 2〜4 が残り未解決** |
 
-**最小権限を重視するならカスタムロール**を推奨します。特に `listkeys` を外せる点は、
-キー経由で RBAC を迂回される経路を塞げるため、本番環境では意味があります。
+**カスタムロールを推奨します。** 最小権限という観点だけでなく、**実測で安定して
+動いたのがこちらだけ**という理由もあります。
+
+`listkeys` を外せる点は本番環境で意味があります。キーを取得できる ID は
+RBAC を迂回してデータプレーン全操作ができてしまうため、評価だけを実行させたい
+ワークロードに与えるべきではありません。
 
 ---
 
@@ -346,7 +360,7 @@ Foundry アカウントを `publicNetworkAccess=Disabled` または Selected Net
 | `evaluations/*` の細分化 | `delete` が不要なら `read` + `write` に絞れる | 低 |
 | `assets/*` の細分化 | `read` + `write` で足りるか（`delete` の要否） | 低 |
 | 安全性系 evaluator | `Azure AI Safety Evaluator` が持つ `simulations/*` の必要性。East US 2 環境が必要 | 中 |
-| ビルトインロール併用の実測 | `Foundry User` + `Azure AI Safety Evaluator` の組み合わせは論理的に導いただけで未実測 | 中 |
+| ビルトイン併用の errored の原因 | `Foundry User` + `Azure AI Safety Evaluator` で推論が断続的に認可失敗する原因。権限の包含関係では説明がつかない（2.2 参照） | 中 |
 | 連続実行時の失敗の正体 | レート制限か別要因か。`retry-after` ヘッダの有無を確認すれば切り分けられる | 低 |
 
 ### 検証済みで追加権限が不要だったもの
