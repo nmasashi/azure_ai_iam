@@ -112,23 +112,48 @@ LLM-judge 系 evaluator は動きません。** `MachineLearningServices` の ac
 
 ### 2.2 ビルトインロールだけで済ませる場合
 
-カスタムロールを作りたくない場合は、以下の2つを併せて付与すれば動く想定です。
+カスタムロールを作りたくない場合は、以下の2つを併せて付与します。
 
 | ロール | 供給するもの |
 | --- | --- |
-| `Foundry User` | `dataActions: Microsoft.CognitiveServices/*` |
+| `Foundry User` | `dataActions: Microsoft.CognitiveServices/*`（評価のデータプレーンと judge 推論） |
 | `Azure AI Safety Evaluator` | `MachineLearningServices/workspaces/evaluations/*` と `simulations/*` |
 
-ただし `Foundry User` には以下の過剰な権限が含まれます。
+**実測状況**: この組み合わせで `groundedness` を実行すると、ラン自体は `completed` に
+なるものの judge モデル推論が断続的に失敗する状態が続きました。
 
-- `dataActions: Microsoft.CognitiveServices/*` — **データプレーン全権**。エージェントの作成・削除、
-  fine-tuning、全モデルへの推論まで通る
-- `Microsoft.CognitiveServices/accounts/listkeys/action` — **API キーの取得**。
-  キーを取れれば RBAC を迂回して何でもできる
-- `Microsoft.Resources/deployments/*`、`Microsoft.Support/*` — 評価に無関係
+| 実行 | 経過時間 | 結果 |
+| --- | --- | --- |
+| 1回目 | 割当から約5分 | errored 4 / passed 1 / failed 1 |
+| 2回目 | 約10分 | errored 3 / passed 2 / failed 1 |
 
-**本仕様の最小ロールはこれらを一切含みません。** 特に `listkeys` を外せたことは、
-RBAC の迂回経路を塞げるという意味で重要です（全実験で除外したまま成功しています）。
+エラーの実体は推論の認可失敗です。
+
+```text
+Error during evaluation with GroundednessEvaluator:
+(UserError) OpenAI API hits AuthenticationError: Principal does not have access...
+```
+
+同じ6件のうち一部だけが失敗し、回数を重ねるごとに成功数が増えているため、
+**ロール割当の伝播途中**と見ています（Azure のロール割当は稀に30分程度かかるとされます）。
+権限内容としては `Foundry User` の `Microsoft.CognitiveServices/*` が推論 action を
+包含しているため、不足しているとは考えにくい状況です。
+
+追加検証の結果は 6章に記載します。**本番適用時は、割当直後の失敗を権限不足と
+判断せず、時間を置いて再確認してください。**
+
+### 2.3 どちらを選ぶか
+
+| | カスタムロール | `Foundry User` + `Azure AI Safety Evaluator` |
+| --- | --- | --- |
+| データプレーンの範囲 | 評価に必要な5 action のみ | **`Microsoft.CognitiveServices/*` 全権** |
+| API キー取得（`listkeys`） | 含まない | **含む（RBAC 迂回が可能）** |
+| 評価に無関係な権限 | なし | `Microsoft.Resources/deployments/*`、`Microsoft.Support/*` |
+| 運用の手間 | ロール定義の管理が必要 | 付与するだけ |
+| 実測での安定性 | ✅ errored 0 で再現 | ⚠️ 伝播待ちの影響が残る |
+
+**最小権限を重視するならカスタムロール**を推奨します。特に `listkeys` を外せる点は、
+キー経由で RBAC を迂回される経路を塞げるため、本番環境では意味があります。
 
 ---
 
