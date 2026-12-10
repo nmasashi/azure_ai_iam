@@ -83,8 +83,9 @@ NLP 系だけで足りるなら、`MachineLearningServices/workspaces/evaluation
 **意図的に仕込んだ誤答**です。これだけが低スコアになり理由文も返っているため、
 評価が実際に計算されていることが確認できます。
 
-`errored: 0` であることが重要です。`errored` が出る場合は judge モデル推論の認可に
-失敗しており、スコープの誤りを示します（3.1 参照）。
+`errored` は judge モデル推論の失敗件数です。**全件 errored ならスコープや権限の問題**
+（3.1 参照）ですが、**一部の行だけ errored になるのは断続的な事象**で権限とは無関係です
+（2.3 参照）。上記は複数回実行して `errored: 0` を確認した結果です。
 
 ---
 
@@ -110,49 +111,61 @@ LLM-judge 系 evaluator は動きません。** `MachineLearningServices` の ac
 評価が動いていた理由は、実行 ID が `Owner` と `Foundry User` の**両方**を持っていたことでした。
 同じ ID が `Owner` のみの `ai-subscription` では、評価の作成すら 403 で失敗します。
 
-### 2.2 ビルトインロールだけで済ませる場合（推奨しない）
+### 2.2 ビルトインロールで代用する場合
 
-カスタムロールを作りたくない場合、以下の2つを併せて付与する構成が考えられます。
+カスタムロールを作りたくない場合、以下の2つを**併せて**付与します。
 
 | ロール | 供給するもの |
 | --- | --- |
 | `Foundry User` | `dataActions: Microsoft.CognitiveServices/*`（評価のデータプレーンと judge 推論） |
 | `Azure AI Safety Evaluator` | `MachineLearningServices/workspaces/evaluations/*` と `simulations/*` |
 
-**実測結果: この構成ではクリーンな完走を再現できませんでした。**
+**片方だけでは動きません。** `Foundry User` だけでは `MachineLearningServices` の action が
+なく、LLM-judge 系 evaluator が失敗します。
 
-| 構成 | 実行 | 経過 | 結果 |
-| --- | --- | --- | --- |
-| ビルトイン併用 | 1回目 | 割当から約5分 | errored 4 / passed 1 / failed 1 |
-| ビルトイン併用 | 2回目 | 約10分 | errored 3 / passed 2 / failed 1 |
-| ビルトイン併用 | 3回目 | 約30分 | errored 2 / passed 4 / failed 0 |
-| ビルトイン併用 | 4回目 | 約35分 | errored 2 / passed 3 / failed 1 |
-| **カスタムロール（対照実験）** | — | 同じ時間帯 | ✅ **errored 0 / passed 5 / failed 1** |
+この構成でも評価は実行できます。ただし `Foundry User` には以下の過剰な権限が含まれます。
 
-`errored` の実体は judge モデル推論の認可失敗です。
+- `dataActions: Microsoft.CognitiveServices/*` — **データプレーン全権**。エージェントの作成・削除、
+  fine-tuning、全モデルへの推論まで通る
+- `Microsoft.CognitiveServices/accounts/listkeys/action` — **API キーの取得**。
+  キーを取れれば RBAC を迂回して何でもできる
+- `Microsoft.Resources/deployments/*`、`Microsoft.Support/*` — 評価に無関係
+
+### 2.3 `errored` は断続的に発生する（権限とは無関係）
+
+judge モデルの推論が以下のエラーで失敗し、`result_counts.errored` が増えることがあります。
 
 ```text
 Error during evaluation with GroundednessEvaluator:
-(UserError) OpenAI API hits AuthenticationError: Principal does not have access...
+(UserError) OpenAI API hits AuthenticationError: Principal does not have access to API/Operation.
 ```
 
-**原因は未特定です。** 当初はロール割当の伝播を疑いましたが、
+**これは権限不足ではありません。** 根拠:
 
-- 35分経過しても `errored` が 2 で停滞し 0 に収束しなかった
-- **同じ時間帯にカスタムロールへ戻すと `errored` 0 で完走した**（対照実験）
+1. **同一ランの中で一部の行だけ失敗する。** 同じ ID・同じ権限・同じランで評価されているため、
+   権限が欠けていれば6件すべてが決定的に失敗します。実際には
+   「1,2,5,6件目は採点成功、3,4件目だけ失敗」のような結果になります
+2. **ロール構成に依存しない。** カスタムロールでもビルトイン併用でも発生します
+3. **judge モデルの capacity に依存しない。** capacity 10 でも 100 でも発生します
+4. **同じ条件の連続実行で結果が揺れる。** capacity 100 で1回目 `errored 2`、
+   2回目 `errored 0` という結果が出ています
 
-ことから、時間経過やスループットの影響ではなく構成差に起因すると判断しました。
+実測の分布（すべて同じ最小ロール・アカウントスコープ）:
 
-権限の包含関係では説明がつきません。`Foundry User` の
-`dataActions: Microsoft.CognitiveServices/*` は
-`OpenAI/deployments/chat/completions/action` を包含しており、
-ビルトイン併用はカスタムロールの**上位集合**です。
+| 実行 | errored | passed | failed |
+| --- | --- | --- | --- |
+| 複数回 | 0 | 5 | 1 |
+| 複数回 | 2 | 3 | 1 |
+| 1回 | 2 | 4 | 0 |
 
-唯一の構造的な違いは、カスタムロールが推論 action を**明示列挙**している一方、
-`Foundry User` は**ワイルドカードで包含している**という点です。これが関係するかは
-未検証です。再検証する場合は、十分に時間を置いてから（数時間後に）試してください。
+**原因は未特定です。** リージョン固有（japaneast）の事象かどうかは未検証で、
+eastus2 の稼働中環境での比較が残っています（6章）。
 
-### 2.3 どちらを選ぶか
+**運用上の対処**: `errored` が出た行は再実行してください。CI/CD に組み込む場合は
+`errored` を許容するか、リトライを実装する必要があります。
+`errored` が**全件**であれば権限または構成の問題なので、そこで切り分けてください。
+
+### 2.3.1 どちらを選ぶか
 
 | | カスタムロール | `Foundry User` + `Azure AI Safety Evaluator` |
 | --- | --- | --- |
@@ -160,14 +173,47 @@ Error during evaluation with GroundednessEvaluator:
 | API キー取得（`listkeys`） | 含まない | **含む（RBAC 迂回が可能）** |
 | 評価に無関係な権限 | なし | `Microsoft.Resources/deployments/*`、`Microsoft.Support/*` |
 | 運用の手間 | ロール定義の管理が必要 | 付与するだけ |
-| **実測での動作** | ✅ **errored 0 を再現** | ❌ **errored 2〜4 が残り未解決** |
 
-**カスタムロールを推奨します。** 最小権限という観点だけでなく、**実測で安定して
-動いたのがこちらだけ**という理由もあります。
+**最小権限を重視するならカスタムロール**を推奨します。特に `listkeys` を外せる点は、
+キー経由で RBAC を迂回される経路を塞げるため本番環境で意味があります。
+どちらを選んでも評価自体は動きます。
 
-`listkeys` を外せる点は本番環境で意味があります。キーを取得できる ID は
-RBAC を迂回してデータプレーン全操作ができてしまうため、評価だけを実行させたい
-ワークロードに与えるべきではありません。
+### 2.4 症状: ポータルで評価一覧が見えない
+
+同じ管理者アカウントでも、サブスクリプションによって評価一覧が見える／見えないが分かれます。
+実測で確認した結果:
+
+| プロジェクト | サブスクリプション | 評価一覧の列挙 |
+| --- | --- | --- |
+| `ai-foundry-2026-eval-test-prj` | `ai-subscription` | ❌ **403** |
+| `nmasashi-lerning-ai-foundry` | `learning-subscription` | ✅ **16件を列挙** |
+
+403 の内容:
+
+```text
+Identity(object id: a1dfa8aa-026a-48f2-b6b3-13bd9c30c921) does not have permissions for
+Microsoft.CognitiveServices/accounts/AIServices/evaluations/read actions.
+```
+
+原因は**サブスクリプションごとに持っているロールが違う**ことです。
+
+| サブスクリプション | 管理者のロール割当 | `evaluations/read`（dataAction） |
+| --- | --- | --- |
+| `ai-subscription` | `Owner` のみ | ❌ `Owner` の `dataActions` は空 |
+| `learning-subscription` | `Owner` + **`Foundry User`** | ✅ `Foundry User` の `dataActions: Microsoft.CognitiveServices/*` に含まれる |
+
+**評価一覧の表示はデータプレーンの読み取り操作**（`AIServices/evaluations/read`）です。
+制御プレーンの最上位権限である `Owner` を持っていても、データプレーンの権限は
+一切付いてこないため一覧が読めません。
+
+ポータルで「評価タブが空」「評価が見えない」という症状が出たら、
+**まず `Owner` 以外にデータプレーン権限を持つロール（`Foundry User` や本仕様の
+カスタムロール）が付与されているかを確認してください。** リソースが見えているのに
+評価だけ見えない場合はほぼこれです。
+
+なお `ai-foundry-2026-eval-test-prj` では評価を1度も実行していないため、
+権限があっても一覧は空になります。ただし**権限がない場合は「空」ではなく 403**
+になる点が区別のポイントです。
 
 ---
 
@@ -360,7 +406,8 @@ Foundry アカウントを `publicNetworkAccess=Disabled` または Selected Net
 | `evaluations/*` の細分化 | `delete` が不要なら `read` + `write` に絞れる | 低 |
 | `assets/*` の細分化 | `read` + `write` で足りるか（`delete` の要否） | 低 |
 | 安全性系 evaluator | `Azure AI Safety Evaluator` が持つ `simulations/*` の必要性。East US 2 環境が必要 | 中 |
-| ビルトイン併用の errored の原因 | `Foundry User` + `Azure AI Safety Evaluator` で推論が断続的に認可失敗する原因。権限の包含関係では説明がつかない（2.2 参照） | 中 |
+| 断続的な `errored` の原因 | judge 推論が一部の行だけ認可失敗する原因。ロール構成・capacity に依存せず再現する（2.3 参照） | 中 |
+| 同症状のリージョン依存性 | eastus2 の稼働中環境でも `errored` が出るか。出なければ japaneast 固有と言える | 中 |
 | 連続実行時の失敗の正体 | レート制限か別要因か。`retry-after` ヘッダの有無を確認すれば切り分けられる | 低 |
 
 ### 検証済みで追加権限が不要だったもの
