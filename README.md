@@ -1,7 +1,7 @@
 # azure-ai-iam: AI Foundry evaluator の最小権限を実測で洗い出す
 
 AI Foundry のクラウド評価（`builtin.groundedness` ほか）を実行するのに
-**本当に必要な RBAC の action だけ**を、カスタムロールに1つずつ足しながら特定する。
+**本当に必要な RBAC の action だけ**を、カスタムロールを実際に付け替えながら実測で特定する。
 
 ビルトインロール `Foundry User` は `dataActions: Microsoft.CognitiveServices/*`
 （データプレーン全権）と `accounts/listkeys/action`（APIキー取得）を含むため、
@@ -10,16 +10,51 @@ AI Foundry のクラウド評価（`builtin.groundedness` ほか）を実行す�
 - 構築したリソースの一覧 → [構築報告.md](構築報告.md)
 - IAM 設計・権限段階表・判定手順 → [iam/IAM要件仕様.md](iam/IAM要件仕様.md)
 
-## 判明していること
+## 結論
 
-`Owner`（サブスクリプションスコープ）を持つ管理者アカウントでも評価は実行できない。
-`evaluations/write` は dataActions であり、`Owner`/`Contributor` は
-Cognitive Services の dataActions を一切含まないため。
+`builtin.groundedness` と `builtin.f1_score` を実行できる最小権限を実測で確定しました。
+ロール定義は [iam/role-foundry-eval-minimal.json](iam/role-foundry-eval-minimal.json)。
 
 ```text
-Identity(object id: a1dfa8aa-...) does not have permissions for
-Microsoft.CognitiveServices/accounts/AIServices/evaluations/write actions
+Actions:
+  Microsoft.Resources/subscriptions/read
+  Microsoft.Resources/subscriptions/resourceGroups/read
+  Microsoft.CognitiveServices/accounts/read
+  Microsoft.CognitiveServices/accounts/projects/read
+  Microsoft.MachineLearningServices/workspaces/evaluations/*      ← LLM-judge 系に必須
+DataActions:
+  Microsoft.CognitiveServices/accounts/AIServices/evaluations/*
+  Microsoft.CognitiveServices/accounts/AIServices/assets/*
+  Microsoft.CognitiveServices/accounts/AIServices/providers/action
+  Microsoft.CognitiveServices/accounts/AIServices/connections/read
+  Microsoft.CognitiveServices/accounts/OpenAI/deployments/chat/completions/action
 ```
+
+スコープは **Foundry アカウント**。サブスクリプションや RG への付与は不要です。
+
+### 押さえておくべき3点
+
+**1. `Owner` だけでは評価が動かない**
+
+`Owner` は `actions: ["*"]` だが `dataActions: []`。Cognitive Services のデータプレーン権限を
+持たないため、評価定義の作成すら 403 で失敗します。
+
+**2. `Foundry User` だけでも LLM-judge 系は動かない**
+
+`Foundry User` はデータプレーン権限を持つ一方、`Microsoft.MachineLearningServices` の action を
+持ちません。`builtin.groundedness` のような LLM-judge 系 evaluator には後者が必要です。
+**公式ドキュメントは「`Foundry User` を付与せよ」としか書いていません。**
+
+この問題は `Owner` を持つ開発者の手元では再現しません（`*` が MachineLearningServices を包含）。
+CI/CD のサービスプリンシパルに権限を絞った途端に壊れます。
+
+**3. API キー取得権限（`listkeys`）は不要**
+
+`Foundry User` は `accounts/listkeys/action` を含みます。キーを取得できれば RBAC を迂回して
+データプレーン全操作が可能になるため、最小権限ロールからは外すべき権限です。
+本仕様のロールはこれを含まずに動作します。
+
+詳細・実測ログ・切り分けノウハウは [iam/IAM要件仕様.md](iam/IAM要件仕様.md) を参照。
 
 ## セットアップ
 

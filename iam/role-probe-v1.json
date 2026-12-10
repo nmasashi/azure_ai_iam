@@ -1,43 +1,23 @@
 {
   "Name": "Foundry Eval Probe",
   "IsCustom": true,
-  "Description": "権限洗い出し用。除外中: tasks, notifications, responses, usage, jobs, index, datagen, endpoints, applications, connections。検証後に削除する。",
+  "Description": "AI Foundry のクラウド評価を実行するための最小権限（実測で確定）。builtin.groundedness など LLM-judge 系と builtin.f1_score など NLP 系の両方に対応。APIキー取得(listkeys)は含まないため RBAC の迂回ができない。",
   "Actions": [
     "Microsoft.Resources/subscriptions/read",
     "Microsoft.Resources/subscriptions/resourceGroups/read",
     "Microsoft.CognitiveServices/accounts/read",
-    "Microsoft.CognitiveServices/accounts/projects/read"
+    "Microsoft.CognitiveServices/accounts/projects/read",
+    "Microsoft.MachineLearningServices/workspaces/evaluations/*"
   ],
   "NotActions": [],
   "DataActions": [
-    "Microsoft.CognitiveServices/accounts/AIServices/*"
+    "Microsoft.CognitiveServices/accounts/AIServices/evaluations/*",
+    "Microsoft.CognitiveServices/accounts/AIServices/assets/*",
+    "Microsoft.CognitiveServices/accounts/AIServices/providers/action",
+    "Microsoft.CognitiveServices/accounts/AIServices/connections/read",
+    "Microsoft.CognitiveServices/accounts/OpenAI/deployments/chat/completions/action"
   ],
-  "NotDataActions": [
-    "Microsoft.CognitiveServices/accounts/AIServices/agents/*",
-    "Microsoft.CognitiveServices/accounts/AIServices/agent_sessions/*",
-    "Microsoft.CognitiveServices/accounts/AIServices/agentInsights/*",
-    "Microsoft.CognitiveServices/accounts/AIServices/agentInsightMonitors/*",
-    "Microsoft.CognitiveServices/accounts/AIServices/rl_environments/*",
-    "Microsoft.CognitiveServices/accounts/AIServices/routines/*",
-    "Microsoft.CognitiveServices/accounts/AIServices/optimization/*",
-    "Microsoft.CognitiveServices/accounts/AIServices/fine_tuning/*",
-    "Microsoft.CognitiveServices/accounts/AIServices/fine_tuning_deployments/write",
-    "Microsoft.CognitiveServices/accounts/AIServices/managed-deployments/action",
-    "Microsoft.CognitiveServices/accounts/AIServices/managedAgentIdentityBlueprints/*",
-    "Microsoft.CognitiveServices/accounts/AIServices/managedComputeDeployments/*",
-    "Microsoft.CognitiveServices/accounts/AIServices/connections/listSecrets/action",
-    "Microsoft.CognitiveServices/accounts/AIServices/tasks/*",
-    "Microsoft.CognitiveServices/accounts/AIServices/notifications/*",
-    "Microsoft.CognitiveServices/accounts/AIServices/responses/*",
-    "Microsoft.CognitiveServices/accounts/AIServices/usage/read",
-    "Microsoft.CognitiveServices/accounts/AIServices/jobs/*",
-    "Microsoft.CognitiveServices/accounts/AIServices/index/entities/read",
-    "Microsoft.CognitiveServices/accounts/AIServices/data_generation_jobs/*",
-    "Microsoft.CognitiveServices/accounts/AIServices/endpoints/invoke/action",
-    "Microsoft.CognitiveServices/accounts/AIServices/endpoints/interact/action",
-    "Microsoft.CognitiveServices/accounts/AIServices/applications/invoke/action",
-    "Microsoft.CognitiveServices/accounts/AIServices/connections/read"
-  ],
+  "NotDataActions": [],
   "AssignableScopes": [
     "/subscriptions/75c21c49-96c2-4421-8ff4-872deb8db409"
   ]

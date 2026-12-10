@@ -1,0 +1,24 @@
+{
+  "Name": "Foundry Eval Probe",
+  "IsCustom": true,
+  "Description": "AI Foundry のクラウド評価を実行するための最小権限（実測で確定）。builtin.groundedness など LLM-judge 系と builtin.f1_score など NLP 系の両方に対応。APIキー取得(listkeys)は含まないため RBAC の迂回ができない。",
+  "Actions": [
+    "Microsoft.Resources/subscriptions/read",
+    "Microsoft.Resources/subscriptions/resourceGroups/read",
+    "Microsoft.CognitiveServices/accounts/read",
+    "Microsoft.CognitiveServices/accounts/projects/read",
+    "Microsoft.MachineLearningServices/workspaces/evaluations/*"
+  ],
+  "NotActions": [],
+  "DataActions": [
+    "Microsoft.CognitiveServices/accounts/AIServices/evaluations/*",
+    "Microsoft.CognitiveServices/accounts/AIServices/assets/*",
+    "Microsoft.CognitiveServices/accounts/AIServices/providers/action",
+    "Microsoft.CognitiveServices/accounts/AIServices/connections/read",
+    "Microsoft.CognitiveServices/accounts/OpenAI/deployments/chat/completions/action"
+  ],
+  "NotDataActions": [],
+  "AssignableScopes": [
+    "/subscriptions/75c21c49-96c2-4421-8ff4-872deb8db409"
+  ]
+}
