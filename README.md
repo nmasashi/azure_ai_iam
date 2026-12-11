@@ -47,6 +47,7 @@ poetry run python -m foundry_eval.run_evaluation --evaluators groundedness --wai
 | 検証環境として何を作ったか・片付け手順 | [構築報告.md](構築報告.md) |
 | 権限の洗い出しを自分でやる方法 | 本ファイル「権限洗い出しの進め方」 |
 | ポータルで評価一覧が見えない | [iam/IAM要件仕様.md](iam/IAM要件仕様.md) 2.4 |
+| ネットワーク分離（VNet 注入・IP フィルタ）環境で評価を動かす | **[network-injection/](network-injection/)**（別調査） |
 
 ---
 
@@ -179,6 +180,9 @@ azure_ai_iam/
 │   ├── role-foundry-eval-minimal.json   # 確定した最小ロール定義
 │   ├── probe.py                         # 権限探索用のロール定義ジェネレータ
 │   └── run-probe.sh                     # 探索1サイクル（ロール更新→反映待ち→評価）
+├── network-injection/                   # 別調査: VNet注入 + IPフィルタ環境での評価
+│   ├── README.md                        # 背景・事前要件・結論
+│   └── 調査報告.md                       # 検証マトリクスと設定例
 └── 構築報告.md                           # 作成したリソースと片付け手順
 ```
 

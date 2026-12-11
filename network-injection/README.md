@@ -42,6 +42,41 @@
 最後の2つが重要です。**最小権限調査では「マネージド ID への権限付与は不要」と結論しましたが、
 VNet 構成では必要になります。** 構成によって必要権限が変わる例です。
 
-## 調査の進捗
+## 結論（詳細は [調査報告.md](調査報告.md)）
 
-結果は [調査報告.md](調査報告.md) に記載します。
+| 問い | 答え |
+| --- | --- |
+| network injection 環境で評価は動くか | **動く。** network injection 自体は妨げにならない |
+| IP フィルタを掛けると動くか | **IP ルールだけでは全件失敗する**（errored 6/6） |
+| IP フィルタと評価を共存させられるか | **できる。委任サブネットを VNet ルールに追加する** |
+
+### 共存させる設定
+
+```bash
+az network vnet subnet update -g <rg> --vnet-name <vnet> -n <subnet> \
+  --service-endpoints Microsoft.CognitiveServices
+```
+
+```json
+"networkAcls": {
+  "defaultAction": "Deny",
+  "ipRules": [ { "value": "<クライアントの IP>" } ],
+  "virtualNetworkRules": [
+    { "id": "<委任サブネットの ARM ID>", "ignoreMissingVnetServiceEndpoint": false }
+  ]
+}
+```
+
+ACL だけを切り替えた検証マトリクス:
+
+| `defaultAction` | IP ルール | VNet ルール | 実行 | errored |
+| --- | --- | --- | --- | --- |
+| Deny | ✅ | ❌ | 3回 | **6 / 6** |
+| Allow | — | — | 3回 | 0 |
+| Deny | ✅ | ✅ | 2回 | 0 |
+| Deny | ✅ | ❌（否定対照） | 2回 | **6 / 6** |
+
+否定対照で失敗が再現したため、VNet ルールの有無が原因と確定しています。
+
+公式ドキュメントが案内する「プライベートエンドポイント + `publicNetworkAccess=Disabled`」
+よりも軽量に、IP フィルタと評価を共存させられます。
