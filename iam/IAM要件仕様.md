@@ -158,8 +158,25 @@ Error during evaluation with GroundednessEvaluator:
 | 複数回 | 2 | 3 | 1 |
 | 1回 | 2 | 4 | 0 |
 
-**原因は未特定です。** リージョン固有（japaneast）の事象かどうかは未検証で、
-eastus2 の稼働中環境での比較が残っています（6章）。
+**リージョン依存であることが判明しました。** 同じ evaluator・同じデータで比較した結果:
+
+| リージョン | judge モデル | 実行 | `errored` |
+| --- | --- | --- | --- |
+| japaneast | `gpt-4.1-mini` | 6回 | 0, 2, 2, 2, 0, 2 |
+| japaneast | `gpt-5.4-mini` | 4回 | 0, 1, 0, 1 |
+| **eastus2** | `gpt-5.4-mini` | 4回 | **0, 0, 0, 0** |
+
+japaneast は10回中7回でエラーが出た一方、eastus2 は4回すべてクリーンでした。
+**judge モデルを `gpt-5.4-mini` に揃えても japaneast では発生する**ため、
+モデル差ではなくリージョン差です。
+
+**残る交絡**: eastus2 の実行は管理者 ID（`Owner` + `Foundry User`）、japaneast の実行は
+検証ユーザー（カスタムロール）で行っています。ただし japaneast では
+ビルトイン併用（`Foundry User` + `Azure AI Safety Evaluator`）でも同じ症状が出ているため、
+ロール構成では説明できません。
+
+**根本原因は未特定**です。japaneast の評価バックエンドが judge モデルへの認可で
+断続的に失敗していると見られます。
 
 **運用上の対処**: `errored` が出た行は再実行してください。CI/CD に組み込む場合は
 `errored` を許容するか、リトライを実装する必要があります。
@@ -407,7 +424,7 @@ Foundry アカウントを `publicNetworkAccess=Disabled` または Selected Net
 | `assets/*` の細分化 | `read` + `write` で足りるか（`delete` の要否） | 低 |
 | 安全性系 evaluator | `Azure AI Safety Evaluator` が持つ `simulations/*` の必要性。East US 2 環境が必要 | 中 |
 | 断続的な `errored` の原因 | judge 推論が一部の行だけ認可失敗する原因。ロール構成・capacity に依存せず再現する（2.3 参照） | 中 |
-| 同症状のリージョン依存性 | eastus2 の稼働中環境でも `errored` が出るか。出なければ japaneast 固有と言える | 中 |
+| 同症状の根本原因 | リージョン依存は確定（japaneast で発生、eastus2 で未発生）。なぜ japaneast で起きるかは未特定 | 中 |
 | 連続実行時の失敗の正体 | レート制限か別要因か。`retry-after` ヘッダの有無を確認すれば切り分けられる | 低 |
 
 ### 検証済みで追加権限が不要だったもの

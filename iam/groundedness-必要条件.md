@@ -188,10 +188,16 @@ OpenAI API hits AuthenticationError: Principal does not have access to API/Opera
 - judge モデルの capacity に依存しない（10 でも 100 でも出る）
 - 同条件の連続実行で結果が揺れる（1回目 `errored 2` → 2回目 `errored 0`）
 
-**対処**: その行を再実行してください。CI/CD では `errored` のリトライを実装します。
-**全件 errored の場合は権限・スコープの問題**なので、1章と 6.4 を確認してください。
+**リージョン依存です。** 同じ evaluator・同じデータ・同じ judge モデル（`gpt-5.4-mini`）で比較すると、
+japaneast では10回中7回で発生、**eastus2 では4回すべて発生しませんでした**。
 
-原因は未特定です（[IAM要件仕様.md](IAM要件仕様.md) 2.3）。
+**対処**:
+
+- 本番で `errored` を避けたいなら **eastus2 などのリージョンを選ぶ**
+- japaneast を使う場合は `errored` の行を再実行する。CI/CD ではリトライを実装する
+- **全件 errored の場合は権限・スコープの問題**なので 1章と 6.4 を確認する
+
+根本原因は未特定です（[IAM要件仕様.md](IAM要件仕様.md) 2.3）。
 
 ### 6.2 権限変更の直後は結果を信用しない
 
